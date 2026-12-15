@@ -4,9 +4,12 @@ import { ActivityIndicator, View } from "react-native";
 import { TrainingAppWrapper } from "@/features/training/components/TrainingAppWrapper";
 import { WButton, WText } from "@/mob-ui";
 import { Colors } from "@/mob-ui/brand/colors";
+import type { LearningTrainingName } from "@/shared/progress/exercises";
+
+const mixedExclusions: LearningTrainingName[] = ["cards"];
 
 export default function MixTraining() {
-	const { t, ready, hasWords, error, retry } = useMixedPreparation();
+	const { t, ready, hasWords, error, retry, mixSource } = useMixedPreparation();
 
 	if (!ready) {
 		return (
@@ -34,5 +37,10 @@ export default function MixTraining() {
 		);
 	}
 
-	return <TrainingAppWrapper excludedExercises={["cards"]} />;
+	return (
+		<TrainingAppWrapper
+			excludedExercises={mixSource === "topic" ? undefined : mixedExclusions}
+			mixSource={mixSource}
+		/>
+	);
 }

@@ -18,7 +18,6 @@ import { ExerciseContext } from "@/features/training/components/ExerciseProvider
 import Word from "@/db/models/Word";
 import WordTranslation from "@/db/models/WordTranslation";
 import { shuffleArray } from "@/utils";
-import { logger } from "@/utils/logger";
 
 const ITEM_COUNT = 4;
 const OUT_DURATION = 200;
@@ -155,6 +154,8 @@ export function MatchWordsExercise() {
 
 	const onExerciseComplete = useCallback(() => {
 		swipeOut(() => {
+			setBurnedPairs([]);
+			setFailedWords(new Set());
 			load();
 		});
 	}, [swipeOut, load]);
@@ -184,34 +185,15 @@ export function MatchWordsExercise() {
 
 	const onMatch = useCallback(
 		(pair: MatchWordPair) => {
-			setBurnedPairs((prev) => {
-				if (prev.some((item) => item.word === pair.word)) {
-					return prev;
-				}
-
-				const next = [...prev, pair];
-
-				if (!failedWords.has(pair.word.remoteId)) {
-					onSuccess?.(pair.word.remoteId, 0.1, false);
-				}
-
-				logger.debug(
-					"onMatch",
-					{ prevLength: prev.length + 1, pairsLength: pairs.length },
-					"ui",
-				);
-
-				if (prev.length + 1 === pairs.length) {
-					logger.debug("onFinish called", undefined, "ui");
-					setFailedWords(new Set());
-					complete();
-					return [];
-				}
-
-				return next;
-			});
+			if (burnedPairs.some((item) => item.word === pair.word)) return;
+			const next = [...burnedPairs, pair];
+			setBurnedPairs(next);
+			if (!failedWords.has(pair.word.remoteId)) {
+				onSuccess(pair.word.remoteId, 0.1, false);
+			}
+			if (next.length === pairs.length) complete();
 		},
-		[onSuccess, complete, pairs, failedWords],
+		[burnedPairs, onSuccess, complete, pairs.length, failedWords],
 	);
 
 	const resetSelections = useCallback(() => {

@@ -1,5 +1,5 @@
 import { useOperationScope } from "@/shared/lifecycle/useOperationScope";
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import Topic from "@/db/models/Topic";
@@ -259,9 +259,22 @@ export function useCatalog() {
 
 	const soloSelectTopic = useCallback(
 		(id: number) => {
+			catalogJustToggledRef.current = false;
+			setTopicsInitialized(true);
 			setCurrentTopics([id]);
 		},
-		[setCurrentTopics],
+		[setCurrentTopics, setTopicsInitialized],
+	);
+
+	const trainTopic = useCallback(
+		(id: number) => {
+			soloSelectTopic(id);
+			router.push({
+				pathname: "/authorized/learning/mix-training",
+				params: { source: "topic" },
+			});
+		},
+		[soloSelectTopic],
 	);
 
 	const selectAllTopics = useCallback(() => {
@@ -280,6 +293,7 @@ export function useCatalog() {
 		toggleCatalog,
 		toggleTopic,
 		soloSelectTopic,
+		trainTopic,
 		selectAllTopics,
 	};
 }

@@ -21,6 +21,7 @@ export default function Catalog() {
 		toggleCatalog,
 		toggleTopic,
 		soloSelectTopic,
+		trainTopic,
 		selectAllTopics,
 	} = useCatalog();
 	const renderTopicItem = (item: ListRenderItemInfo<Topic>) => {
@@ -32,6 +33,8 @@ export default function Catalog() {
 				selected={currentTopics.includes(item.item.remoteId)}
 				onPress={() => toggleTopic(item.item.remoteId)}
 				onLongPress={() => soloSelectTopic(item.item.remoteId)}
+				onTrain={() => trainTopic(item.item.remoteId)}
+				trainLabel={t("train_topic")}
 				learnedCount={stats?.learned}
 				totalCount={stats?.total}
 				greenScore={stats?.greenScore}

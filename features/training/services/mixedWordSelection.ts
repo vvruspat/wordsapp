@@ -1,6 +1,8 @@
 import { Q } from "@nozbe/watermelondb";
 import { MIX_TRAINING_WORD_LIMIT } from "@/constants/training";
 import { shuffleArray } from "@/utils";
+import { unfinishedWordsFirst } from "@/utils/mixTrainingProgress";
+import { progressService } from "@/shared/progress/progressService";
 import database from "@/db/database";
 import VocabCatalog from "@/db/models/VocabCatalog";
 import Word from "@/db/models/Word";
@@ -12,11 +14,13 @@ export const mixTrainingRepository = {
 		nativeLanguage,
 		selectedCatalogIds,
 		selectedTopicIds,
+		prioritizeUnfinishedFor,
 	}: {
 		learningLanguage: string;
 		nativeLanguage: string;
 		selectedCatalogIds: number[];
 		selectedTopicIds: number[];
+		prioritizeUnfinishedFor?: number;
 	}): Promise<number[]> {
 		const conditions = [Q.where("language", learningLanguage)];
 		if (selectedCatalogIds.length > 0) {
@@ -44,9 +48,21 @@ export const mixTrainingRepository = {
 				.filter((word) => translatedWordIds.has(word.remoteId))
 				.map((word) => [word.remoteId, word]),
 		);
-		return shuffleArray([...eligibleWords.values()])
-			.slice(0, MIX_TRAINING_WORD_LIMIT)
-			.map((word) => word.remoteId);
+		const ids = shuffleArray([...eligibleWords.keys()]);
+		if (
+			prioritizeUnfinishedFor != null &&
+			ids.length > MIX_TRAINING_WORD_LIMIT
+		) {
+			const progress = await progressService.readWords(
+				prioritizeUnfinishedFor,
+				ids,
+			);
+			return unfinishedWordsFirst(ids, progress).slice(
+				0,
+				MIX_TRAINING_WORD_LIMIT,
+			);
+		}
+		return ids.slice(0, MIX_TRAINING_WORD_LIMIT);
 	},
 
 	async getDialogueWordIds({

@@ -152,6 +152,14 @@ export function createTrainingController(
 			if (!active(version)) return;
 			const { session, currentTrainingId, allPairs } = store.getState();
 			if (!session || !currentTrainingId) return;
+			// A finish listener can request another round before the completion
+			// prompt opens. Keep the final task until review or a new exercise.
+			if (
+				session.status === "completed" &&
+				session.currentStep?.training === currentTrainingId &&
+				successEvents > 0
+			)
+				return;
 			const step = session.select(currentTrainingId as ExerciseId, count);
 			const pairs = step.wordIds.flatMap((id) =>
 				allPairs.filter((pair) => pair.word.remoteId === id),
@@ -262,7 +270,10 @@ export function createTrainingController(
 		void request.catch(() => {});
 		return request;
 	};
-	const getIncompleteTrainingIds = async (ids: LearningTrainingName[]) => {
+	const getIncompleteTrainingIds = async (
+		ids: LearningTrainingName[],
+		reviewIfComplete = false,
+	) => {
 		const version = epoch;
 		await initialization;
 		await wait();
@@ -279,6 +290,13 @@ export function createTrainingController(
 			]);
 			if (!active(version)) return [];
 			session.refresh(progress);
+		}
+		if (
+			conditions.mode === "mixed" &&
+			reviewIfComplete &&
+			session.status === "completed"
+		) {
+			session.startReview(null);
 		}
 		return session.remaining(ids) as LearningTrainingName[];
 	};
