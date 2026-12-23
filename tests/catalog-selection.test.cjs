@@ -119,6 +119,7 @@ test("the train button selects only its topic without changing levels or trigger
 	const { default: Catalog } = loadSource(
 		"features/catalog/screens/CatalogScreen.tsx",
 		{
+			"@expo/vector-icons/FontAwesome5": "Icon",
 			"@/shared/selection/selectionStore": { useSelectionStore: store },
 			"@/shared/session/useSession": {
 				useSessionUser: () => ({
@@ -165,6 +166,10 @@ test("the train button selects only its topic without changing levels or trigger
 	const tree = await mount(Catalog);
 	const buttons = tree.root.findAllByType("Button");
 	assert.equal(buttons.length, 3);
+	for (const button of buttons) {
+		assert.equal(button.findByType("Icon").props.name, "play");
+		assert.equal(button.findAllByType("Text").length, 0);
+	}
 	assert.equal(buttons[2].props.accessibilityLabel, "train_topic · Topic 6");
 	await act(async () => buttons[2].props.onPress());
 	assert.deepEqual(store.getState().currentTopics, [6]);

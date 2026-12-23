@@ -1,3 +1,4 @@
+import FontAwesome5 from "@expo/vector-icons/FontAwesome5";
 import { Pressable, View } from "react-native";
 import Topic from "@/db/models/Topic";
 import { WButton, WCard, WText } from "@/mob-ui";
@@ -104,15 +105,20 @@ export const TopicItem = (props: TopicItemProps) => {
 				accessibilityLabel={`${props.trainLabel} · ${props.title}`}
 				onPress={props.onTrain}
 				style={{
-					minHeight: 44,
-					paddingHorizontal: 12,
-					paddingVertical: 8,
-					borderRadius: 12,
+					width: 48,
+					height: 48,
+					paddingHorizontal: 0,
+					paddingVertical: 0,
+					borderRadius: 24,
 				}}
 			>
-				<WText mode="inverted" size="sm" weight="semibold">
-					{props.trainLabel}
-				</WText>
+				<FontAwesome5
+					name="play"
+					size={18}
+					color={Colors.dark.black}
+					style={{ marginLeft: 2 }}
+					accessible={false}
+				/>
 			</WButton>
 		</WCard>
 	);
