@@ -14,7 +14,10 @@ import {
 	SafeAreaViewProps,
 } from "react-native-safe-area-context";
 import type { LearningTrainingName } from "@/shared/progress/exercises";
-import { useTrainingPresentation } from "@/features/training/hooks/useTrainingPresentation";
+import {
+	type MixSource,
+	useTrainingPresentation,
+} from "@/features/training/hooks/useTrainingPresentation";
 import {
 	CardsExercise,
 	ChooseTranslationExercise,
@@ -30,6 +33,7 @@ type TrainingAppWrapperProps = SafeAreaViewProps & {
 	title?: string;
 	exercise?: LearningTrainingName;
 	excludedExercises?: LearningTrainingName[];
+	mixSource?: MixSource;
 };
 
 const DEFAULT_EXCLUDED_EXERCISES: LearningTrainingName[] = [];
@@ -38,6 +42,7 @@ export const TrainingAppWrapper = ({
 	title = "",
 	exercise,
 	excludedExercises = DEFAULT_EXCLUDED_EXERCISES,
+	mixSource,
 	children,
 	style,
 	...restViewProps
@@ -50,22 +55,20 @@ export const TrainingAppWrapper = ({
 		currentTitle,
 		isSelectingExercise,
 		mixComplete,
+		showMixResult,
 		selectionError,
 		progressFlashTrigger,
 		showMasteredPrompt,
-		showNextTopicPrompt,
-		nextTopicTitle,
-		nextTopicId,
+		nextTopic,
 		isExerciseReady,
 		isListeningAudioUnavailable,
 		totalCount,
 		currentPairs,
 		setRandomExercise,
-		handleStayOnCurrentTopic,
 		handleOpenNextTopic,
 		handleContinueCurrentTraining,
 		handleOpenNextTraining,
-	} = useTrainingPresentation(exercise, excludedExercises);
+	} = useTrainingPresentation(exercise, excludedExercises, mixSource);
 
 	return (
 		<KeyboardAvoidingView
@@ -98,7 +101,7 @@ export const TrainingAppWrapper = ({
 				</View>
 
 				{trainingStatus === "error" ||
-				(!exercise && (mixComplete || selectionError)) ? (
+				(!exercise && (showMixResult || selectionError)) ? (
 					<View style={trainingAppWrapperStyles.audioUnavailable}>
 						<WCard style={trainingAppWrapperStyles.audioUnavailableCard}>
 							<WText wrap>
@@ -124,7 +127,7 @@ export const TrainingAppWrapper = ({
 							</WButton>
 						</WCard>
 					</View>
-				) : !isExerciseReady || isSelectingExercise ? (
+				) : mixComplete ? null : !isExerciseReady || isSelectingExercise ? (
 					<View style={trainingAppWrapperStyles.loading}>
 						<ActivityIndicator color={Colors.primary.base} />
 					</View>
@@ -172,7 +175,7 @@ export const TrainingAppWrapper = ({
 					</>
 				)}
 
-				{showNextTopicPrompt && nextTopicId != null && (
+				{nextTopic != null && (
 					<View style={trainingAppWrapperStyles.masteredPromptOverlay}>
 						<WCard style={trainingAppWrapperStyles.masteredPromptCard}>
 							<WText
@@ -188,14 +191,14 @@ export const TrainingAppWrapper = ({
 								style={trainingAppWrapperStyles.masteredPromptDescription}
 							>
 								{t("topic_mastered_description", {
-									topic: nextTopicTitle ?? "",
+									topic: nextTopic.title,
 								})}
 							</WText>
 							<View style={trainingAppWrapperStyles.masteredPromptActions}>
 								<WButton
 									mode="dark"
 									fullWidth
-									onPress={handleStayOnCurrentTopic}
+									onPress={handleContinueCurrentTraining}
 								>
 									<WText>{t("topic_mastered_stay")}</WText>
 								</WButton>
@@ -207,7 +210,7 @@ export const TrainingAppWrapper = ({
 					</View>
 				)}
 
-				{showMasteredPrompt && exercise && !showNextTopicPrompt && (
+				{showMasteredPrompt && exercise && (
 					<View style={trainingAppWrapperStyles.masteredPromptOverlay}>
 						<WCard style={trainingAppWrapperStyles.masteredPromptCard}>
 							<WText

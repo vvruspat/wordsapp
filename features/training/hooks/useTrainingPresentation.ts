@@ -1,4 +1,4 @@
-import { readTopicCompletion } from "../services/topicCompletion";
+import { readNextTopic, type NextTopic } from "../services/topicCompletion";
 import { useOperationScope } from "@/shared/lifecycle/useOperationScope";
 import {
 	useCallback,
@@ -16,15 +16,17 @@ import { useAudioReadiness } from "@/shared/audio/useAudioReadiness";
 import { useSelectionStore } from "@/shared/selection/selectionStore";
 import { useSessionUser } from "@/shared/session/useSession";
 import { Colors } from "@/mob-ui/brand/colors";
-import { learningRepository } from "@/db/repositories/learning.repository";
 import { logger } from "@/utils/logger";
 import { shuffleArray } from "@/utils";
 import EXERCISES_APPS from "@/shared/training/presentation";
 import type { LearningTrainingName } from "@/shared/progress/exercises";
 
+export type MixSource = "topic" | "dialogue";
+
 export function useTrainingPresentation(
 	exercise: LearningTrainingName | undefined,
 	excludedExercises: LearningTrainingName[],
+	mixSource?: MixSource,
 ) {
 	const { t } = useTranslation();
 
@@ -36,20 +38,11 @@ export function useTrainingPresentation(
 	const [selectionError, setSelectionError] = useState(false);
 	const selectionRequestId = useRef(0);
 	const [progressFlashTrigger, setProgressFlashTrigger] = useState(0);
-	const [showMasteredPrompt, setShowMasteredPrompt] = useState(false);
-	const [showNextTopicPrompt, setShowNextTopicPrompt] = useState(false);
-	const [nextTopicTitle, setNextTopicTitle] = useState<string | null>(null);
-	const [nextTopicId, setNextTopicId] = useState<number | null>(null);
-	const [isCurrentTopicComplete, setIsCurrentTopicComplete] = useState(false);
-	const masteredPromptTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
+	const [finishedTask, setFinishedTask] = useState<string | null>(null);
+	const [prompt, setPrompt] = useState<"exercise" | "mix" | NextTopic | null>(
 		null,
 	);
-	const nextTopicPromptTimeoutRef = useRef<ReturnType<
-		typeof setTimeout
-	> | null>(null);
-	const previousMasteredRef = useRef<boolean | null>(null);
-	const previousTopicCompleteRef = useRef<boolean | null>(null);
-	const hasShownInitialTopicPromptRef = useRef(false);
+	const nextTopic = typeof prompt === "object" ? prompt : null;
 	const {
 		addCompleteListener,
 		removeCompleteListener,
@@ -60,12 +53,12 @@ export function useTrainingPresentation(
 		retry: retryTraining,
 		queueReady,
 		getIncompleteTrainingIds,
-		sessionStats: { successCount, totalCount, successEventCount },
+		wordsPool: { currentPairs, taskKey },
+		sessionStats: { totalCount, successEventCount },
 	} = useContext(ExerciseContext);
 	const isExerciseReady = queueReady && currentTrainingId === currentExercise;
 	const { setColor, setOpacity } = useContext(BackgroundContext);
 	const { user } = useSessionUser();
-	const { currentPairs } = useContext(ExerciseContext).wordsPool;
 	const { currentCatalogs, currentTopics, setCurrentTopics } =
 		useSelectionStore();
 	const { isAudioReady, isAudioReadinessLoading } = useAudioReadiness();
@@ -79,7 +72,10 @@ export function useTrainingPresentation(
 			currentExercise,
 		]),
 	);
-	const selectedTopicId = currentTopics.length === 1 ? currentTopics[0] : null;
+	const selectedTopicId =
+		mixSource !== "dialogue" && currentTopics.length === 1
+			? currentTopics[0]
+			: null;
 	const isListeningAudioUnavailable =
 		exercise === "listening_practice" &&
 		!isAudioReadinessLoading &&
@@ -131,25 +127,31 @@ export function useTrainingPresentation(
 		[setCurrentTrainingId],
 	);
 
-	const setRandomExercise = useCallback(async () => {
-		const requestId = ++selectionRequestId.current;
-		setIsSelectingExercise(true);
-		setSelectionError(false);
-		try {
-			const incompleteIds = await getIncompleteTrainingIds(orderedTrainingIds);
-			if (requestId !== selectionRequestId.current) return;
-			const nextId = shuffleArray(incompleteIds)[0];
-			setMixComplete(!nextId);
-			if (nextId) setCurrentExercise(nextId);
-		} catch (error) {
-			if (requestId !== selectionRequestId.current) return;
-			logger.error("Failed to select next mix exercise", error, "db");
-			setSelectionError(true);
-		} finally {
-			if (requestId === selectionRequestId.current)
-				setIsSelectingExercise(false);
-		}
-	}, [getIncompleteTrainingIds, orderedTrainingIds]);
+	const setRandomExercise = useCallback(
+		async (review = false) => {
+			const requestId = ++selectionRequestId.current;
+			setIsSelectingExercise(true);
+			setSelectionError(false);
+			try {
+				const incompleteIds = await getIncompleteTrainingIds(
+					orderedTrainingIds,
+					review,
+				);
+				if (requestId !== selectionRequestId.current) return;
+				const nextId = shuffleArray(incompleteIds)[0];
+				setMixComplete(!nextId);
+				if (nextId) setCurrentExercise(nextId);
+			} catch (error) {
+				if (requestId !== selectionRequestId.current) return;
+				logger.error("Failed to select next mix exercise", error, "db");
+				setSelectionError(true);
+			} finally {
+				if (requestId === selectionRequestId.current)
+					setIsSelectingExercise(false);
+			}
+		},
+		[getIncompleteTrainingIds, orderedTrainingIds],
+	);
 
 	useEffect(
 		() => () => {
@@ -159,16 +161,19 @@ export function useTrainingPresentation(
 	);
 
 	const onExerciseComplete = useCallback(() => {
-		if (!exercise) {
-			void setRandomExercise();
-		}
-	}, [setRandomExercise, exercise]);
+		if (exercise) setFinishedTask(taskKey);
+		else void setRandomExercise();
+	}, [exercise, setRandomExercise, taskKey]);
+
+	useEffect(() => {
+		if (!taskKey) setFinishedTask(null);
+	}, [taskKey]);
 
 	useEffect(() => {
 		if (!exercise && !currentExercise && queueReady) {
-			void setRandomExercise();
+			void setRandomExercise(mixSource === "topic");
 		}
-	}, [currentExercise, exercise, queueReady, setRandomExercise]);
+	}, [currentExercise, exercise, queueReady, mixSource, setRandomExercise]);
 
 	useEffect(() => {
 		addCompleteListener(onExerciseComplete);
@@ -184,49 +189,6 @@ export function useTrainingPresentation(
 	}, [exercise]);
 
 	useEffect(() => {
-		if (!currentExercise) {
-			return;
-		}
-
-		setShowMasteredPrompt(false);
-		setShowNextTopicPrompt(false);
-		setNextTopicTitle(null);
-		setNextTopicId(null);
-		setIsCurrentTopicComplete(false);
-		previousMasteredRef.current = null;
-		previousTopicCompleteRef.current = null;
-		hasShownInitialTopicPromptRef.current = false;
-
-		if (masteredPromptTimeoutRef.current) {
-			clearTimeout(masteredPromptTimeoutRef.current);
-			masteredPromptTimeoutRef.current = null;
-		}
-
-		if (nextTopicPromptTimeoutRef.current) {
-			clearTimeout(nextTopicPromptTimeoutRef.current);
-			nextTopicPromptTimeoutRef.current = null;
-		}
-	}, [currentExercise]);
-
-	useEffect(() => {
-		if (
-			exercise &&
-			queueReady &&
-			currentTrainingId === currentExercise &&
-			trainingStatus === "completed" &&
-			successEventCount === 0
-		)
-			setShowMasteredPrompt(true);
-	}, [
-		exercise,
-		queueReady,
-		currentExercise,
-		currentTrainingId,
-		trainingStatus,
-		successEventCount,
-	]);
-
-	useEffect(() => {
 		if (!currentExercise) return;
 		const exercise = EXERCISES_APPS[currentExercise];
 
@@ -240,275 +202,99 @@ export function useTrainingPresentation(
 		};
 	}, [currentExercise, setColor, setOpacity, t]);
 
-	const checkTopicCompletion = useCallback(
-		async () =>
-			readTopicCompletion(
-				user?.userId,
-				user?.language_learn,
-				currentCatalogs,
-				currentTopics,
-				selectedTopicId,
-			),
-		[
-			currentCatalogs,
-			currentTopics,
-			selectedTopicId,
-			user?.language_learn,
-			user?.userId,
-		],
-	);
-
+	// Coverage can reach 100% on the first of four matches. Wait for the
+	// exercise's own finish event as well as persistence of the last result.
+	const answered = successEventCount > 0;
+	const completed =
+		isExerciseReady &&
+		trainingStatus === "completed" &&
+		(exercise
+			? currentExercise === exercise &&
+				(!answered || (taskKey != null && finishedTask === taskKey))
+			: mixComplete && answered);
 	useEffect(() => {
-		let isMounted = true;
-		let unsubscribe: (() => void) | undefined;
-
-		if (
-			!user?.userId ||
-			!user.language_learn ||
-			currentCatalogs.length === 0 ||
-			selectedTopicId == null
-		) {
-			setIsCurrentTopicComplete(false);
-			setNextTopicId(null);
-			setNextTopicTitle(null);
-			return;
-		}
-
+		setPrompt(null);
+		if (!completed) return;
 		const current = begin();
-		const syncProgress = async () => {
-			const result = await checkTopicCompletion();
-
-			if (!isMounted || !current()) {
-				return;
+		let active = true;
+		const resolvePrompt = async () => {
+			let topic: NextTopic | null = null;
+			if (
+				selectedTopicId != null &&
+				user?.userId &&
+				user.language_learn &&
+				currentCatalogs.length
+			) {
+				try {
+					topic = await readNextTopic(
+						user.userId,
+						user.language_learn,
+						currentCatalogs,
+						selectedTopicId,
+					);
+				} catch (error) {
+					logger.error("Unable to find the next topic", error, "db");
+				}
 			}
-
-			setIsCurrentTopicComplete(result.isComplete);
-			setNextTopicId(result.nextTopicId);
-			setNextTopicTitle(result.nextTopicTitle);
+			if (active && current())
+				setPrompt(topic ?? (exercise ? "exercise" : "mix"));
 		};
 
-		syncProgress().catch(() => {
-			if (!isMounted || !current()) {
-				return;
-			}
-
-			setIsCurrentTopicComplete(false);
-			setNextTopicId(null);
-			setNextTopicTitle(null);
-		});
-
-		const subscription = learningRepository
-			.observeByUser(user.userId)
-			.subscribe(() => {
-				syncProgress().catch(() => {
-					if (!isMounted || !current()) {
-						return;
-					}
-
-					setIsCurrentTopicComplete(false);
-					setNextTopicId(null);
-					setNextTopicTitle(null);
-				});
-			});
-		unsubscribe = () => subscription.unsubscribe();
-
+		if (answered && exercise) setProgressFlashTrigger((value) => value + 1);
+		const timer =
+			answered && exercise ? setTimeout(resolvePrompt, 900) : undefined;
+		if (!timer) void resolvePrompt();
 		return () => {
-			isMounted = false;
-			unsubscribe?.();
+			active = false;
+			clearTimeout(timer);
 		};
 	}, [
-		checkTopicCompletion,
+		answered,
 		begin,
+		completed,
 		currentCatalogs,
+		exercise,
 		selectedTopicId,
 		user?.language_learn,
 		user?.userId,
 	]);
-
-	useEffect(() => {
-		if (!exercise) {
-			return;
-		}
-
-		const isMastered = totalCount > 0 && successCount >= totalCount;
-
-		if (previousMasteredRef.current === null) {
-			previousMasteredRef.current = isMastered;
-			return;
-		}
-
-		if (
-			!previousMasteredRef.current &&
-			isMastered &&
-			successEventCount > 0 &&
-			!isCurrentTopicComplete
-		) {
-			setProgressFlashTrigger((value) => value + 1);
-
-			if (masteredPromptTimeoutRef.current) {
-				clearTimeout(masteredPromptTimeoutRef.current);
-			}
-
-			masteredPromptTimeoutRef.current = setTimeout(() => {
-				void (async () => {
-					const current = begin();
-					const shouldCheckTopic =
-						selectedTopicId != null &&
-						user?.userId != null &&
-						user.language_learn &&
-						currentCatalogs.length > 0;
-
-					if (!shouldCheckTopic) {
-						setShowMasteredPrompt(true);
-						return;
-					}
-
-					try {
-						const result = await checkTopicCompletion();
-						if (!current()) return;
-						setIsCurrentTopicComplete(result.isComplete);
-						setNextTopicId(result.nextTopicId);
-						setNextTopicTitle(result.nextTopicTitle);
-
-						if (result.isComplete && result.nextTopicId != null) {
-							setShowMasteredPrompt(false);
-							setShowNextTopicPrompt(true);
-							return;
-						}
-					} catch {
-						// Fall back to the training prompt when the topic refresh fails.
-					}
-
-					setShowMasteredPrompt(true);
-				})();
-			}, 900);
-		}
-
-		previousMasteredRef.current = isMastered;
-	}, [
-		checkTopicCompletion,
-		begin,
-		currentCatalogs.length,
-		exercise,
-		isCurrentTopicComplete,
-		selectedTopicId,
-		successCount,
-		successEventCount,
-		totalCount,
-		user?.language_learn,
-		user?.userId,
-	]);
-
-	useEffect(() => {
-		if (selectedTopicId == null) {
-			setShowNextTopicPrompt(false);
-			previousTopicCompleteRef.current = null;
-			return;
-		}
-
-		if (previousTopicCompleteRef.current === null) {
-			previousTopicCompleteRef.current = isCurrentTopicComplete;
-			return;
-		}
-
-		if (
-			!previousTopicCompleteRef.current &&
-			isCurrentTopicComplete &&
-			successEventCount > 0 &&
-			nextTopicId != null &&
-			!showNextTopicPrompt
-		) {
-			setShowMasteredPrompt(false);
-
-			if (masteredPromptTimeoutRef.current) {
-				clearTimeout(masteredPromptTimeoutRef.current);
-				masteredPromptTimeoutRef.current = null;
-			}
-
-			if (nextTopicPromptTimeoutRef.current) {
-				clearTimeout(nextTopicPromptTimeoutRef.current);
-			}
-
-			nextTopicPromptTimeoutRef.current = setTimeout(() => {
-				setShowNextTopicPrompt(true);
-			}, 700);
-		}
-
-		previousTopicCompleteRef.current = isCurrentTopicComplete;
-	}, [
-		isCurrentTopicComplete,
-		nextTopicId,
-		selectedTopicId,
-		showNextTopicPrompt,
-		successEventCount,
-	]);
-
-	useEffect(() => {
-		if (
-			!exercise ||
-			selectedTopicId == null ||
-			successEventCount > 0 ||
-			!isCurrentTopicComplete ||
-			nextTopicId == null ||
-			hasShownInitialTopicPromptRef.current
-		) {
-			return;
-		}
-
-		hasShownInitialTopicPromptRef.current = true;
-		setShowMasteredPrompt(false);
-		setShowNextTopicPrompt(true);
-	}, [
-		exercise,
-		isCurrentTopicComplete,
-		nextTopicId,
-		selectedTopicId,
-		successEventCount,
-	]);
-
-	useEffect(() => {
-		return () => {
-			if (masteredPromptTimeoutRef.current) {
-				clearTimeout(masteredPromptTimeoutRef.current);
-			}
-
-			if (nextTopicPromptTimeoutRef.current) {
-				clearTimeout(nextTopicPromptTimeoutRef.current);
-			}
-		};
-	}, []);
 
 	const handleContinueCurrentTraining = useCallback(() => {
-		setShowMasteredPrompt(false);
-		startReview?.();
-	}, [startReview]);
-
-	const handleStayOnCurrentTopic = useCallback(() => {
-		hasShownInitialTopicPromptRef.current = true;
-		setShowNextTopicPrompt(false);
-		startReview?.();
-	}, [startReview]);
+		setPrompt(null);
+		if (exercise) startReview?.();
+		else void setRandomExercise(true);
+	}, [exercise, setRandomExercise, startReview]);
 
 	const handleOpenNextTraining = useCallback(() => {
 		if (!nextTrainingId) {
 			return;
 		}
 
-		setShowMasteredPrompt(false);
+		setPrompt(null);
 		router.replace({
 			pathname: `/authorized/learning/${nextTrainingId}`,
 		});
 	}, [nextTrainingId]);
 
 	const handleOpenNextTopic = useCallback(() => {
-		if (nextTopicId == null) {
-			return;
-		}
+		if (!nextTopic) return;
 
-		setShowNextTopicPrompt(false);
-		setCurrentTopics([nextTopicId]);
-		setCurrentExercise(orderedTrainingIds[0] ?? null);
-	}, [nextTopicId, orderedTrainingIds, setCurrentTopics]);
+		setPrompt(null);
+		setCurrentTopics([nextTopic.id]);
+		if (exercise) {
+			const first = orderedTrainingIds.find((id) =>
+				nextTopic.unfinished.includes(id),
+			);
+			if (first && first !== exercise) {
+				router.replace({ pathname: `/authorized/learning/${first}` });
+			}
+		} else if (mixSource !== "topic") {
+			router.replace({
+				pathname: "/authorized/learning/mix-training",
+				params: { source: "topic" },
+			});
+		}
+	}, [exercise, mixSource, nextTopic, orderedTrainingIds, setCurrentTopics]);
 
 	return {
 		trainingStatus,
@@ -518,18 +304,16 @@ export function useTrainingPresentation(
 		currentTitle,
 		isSelectingExercise,
 		mixComplete,
+		showMixResult: mixComplete && (!completed || prompt === "mix"),
 		selectionError,
 		progressFlashTrigger,
-		showMasteredPrompt,
-		showNextTopicPrompt,
-		nextTopicTitle,
-		nextTopicId,
+		showMasteredPrompt: prompt === "exercise",
+		nextTopic,
 		isExerciseReady,
 		isListeningAudioUnavailable,
 		totalCount,
 		currentPairs,
 		setRandomExercise,
-		handleStayOnCurrentTopic,
 		handleOpenNextTopic,
 		handleContinueCurrentTraining,
 		handleOpenNextTraining,

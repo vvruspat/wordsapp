@@ -28,11 +28,15 @@ type Preparation = {
 
 export function useMixedPreparation() {
 	const { t } = useTranslation();
-	const { wordIds } = useLocalSearchParams<{ wordIds?: string }>();
+	const { wordIds, source } = useLocalSearchParams<{
+		wordIds?: string;
+		source?: string;
+	}>();
 	const { user } = useSessionUser();
 	const hasHydrated = useSelectionStore((state) => state._hasHydrated);
 	const currentCatalogs = useSelectionStore((state) => state.currentCatalogs);
 	const currentTopics = useSelectionStore((state) => state.currentTopics);
+	const topicTraining = source === "topic" && currentTopics.length === 1;
 	const setChunkWordIds = useTrainingSelection(
 		(state) => state.setChunkWordIds,
 	);
@@ -45,9 +49,9 @@ export function useMixedPreparation() {
 		nativeLanguage: user?.language_speak,
 		selectedCatalogIds: currentCatalogs,
 		selectedTopicIds: currentTopics,
-		wordIds,
+		wordIds: topicTraining ? undefined : wordIds,
+		topicTraining,
 	});
-	const initialScope = useRef(scope);
 	const currentScope = useRef(scope);
 	currentScope.current = scope;
 	const prepared = useRef<{ scope: string; ids: number[] } | null>(null);
@@ -76,21 +80,6 @@ export function useMixedPreparation() {
 			selectedTopicIds: number[];
 			wordIds?: string;
 		};
-		const chunkIds = useTrainingSelection.getState().chunkWordIds;
-		// A chunk supplied by intro is adopted only on initial preparation. A
-		// later language/filter change must not reuse IDs from the old scope.
-		if (
-			!prepared.current &&
-			scope === initialScope.current &&
-			!snapshot.wordIds &&
-			chunkIds?.length
-		) {
-			const ids = [...new Set(chunkIds)].slice(0, MIX_TRAINING_WORD_LIMIT);
-			prepared.current = { scope, ids };
-			if (ids.length !== chunkIds.length) setChunkWordIds(ids);
-			setPreparation({ scope, status: "ready", error: null });
-			return;
-		}
 		prepared.current = { scope, ids: [] };
 		setPreparation({ scope, status: "loading", error: null });
 		setChunkWordIds(null);
@@ -106,6 +95,7 @@ export function useMixedPreparation() {
 					selectedCatalogIds: snapshot.selectedCatalogIds,
 				})
 			: mixTrainingRepository.getDefaultWordIds({
+					prioritizeUnfinishedFor: topicTraining ? snapshot.userId : undefined,
 					learningLanguage: snapshot.learningLanguage,
 					nativeLanguage: snapshot.nativeLanguage,
 					selectedCatalogIds: snapshot.selectedCatalogIds,
@@ -136,12 +126,25 @@ export function useMixedPreparation() {
 		return () => {
 			active = false;
 		};
-	}, [canPrepare, scope, setChunkWordIds, lastSyncTime, isSyncing, attempt]);
+	}, [
+		canPrepare,
+		scope,
+		topicTraining,
+		setChunkWordIds,
+		lastSyncTime,
+		isSyncing,
+		attempt,
+	]);
 
 	const retry = useCallback(() => setAttempt((value) => value + 1), []);
 	const current = canPrepare && preparation.scope === scope;
 	return {
 		t,
+		mixSource: topicTraining
+			? ("topic" as const)
+			: wordIds
+				? ("dialogue" as const)
+				: undefined,
 		ready:
 			current &&
 			preparation.status !== "loading" &&

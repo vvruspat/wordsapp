@@ -29,6 +29,7 @@ export type ExerciseType = {
 	queueReady: boolean;
 	getIncompleteTrainingIds: (
 		trainingIds: LearningTrainingName[],
+		reviewIfComplete?: boolean,
 	) => Promise<LearningTrainingName[]>;
 	triggerLike: () => void;
 	sessionStats: {

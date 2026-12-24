@@ -143,7 +143,8 @@ export class TrainingSession {
 		this.updateStatus();
 		return true;
 	}
-	startReview(training: ExerciseId) {
+	// A mixed review covers the whole configured pool instead of one exercise.
+	startReview(training: ExerciseId | null) {
 		this.review = true;
 		this.coverage = new Set();
 		this.currentStep = null;
@@ -160,10 +161,17 @@ export class TrainingSession {
 			.length;
 	}
 	private updateStatus() {
+		// Matching can include mastered words to fill the grid. Their results
+		// still belong to this round, even if the first pair completed coverage.
+		const step = this.currentStep;
+		const partialRound =
+			step?.wordIds.some((id) => this.delivered.has(`${step.id}:${id}`)) &&
+			step.wordIds.some((id) => this.canApply(step.id, id));
 		this.status =
 			this.wordIds.length === 0
 				? "empty"
-				: this.remaining(
+				: partialRound ||
+						this.remaining(
 							this.reviewTraining ? [this.reviewTraining] : this.trainingIds,
 						).length
 					? "ready"

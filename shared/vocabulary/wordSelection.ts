@@ -26,24 +26,4 @@ export const wordSelection = {
 			trainingId,
 		);
 	},
-	async getOrderedUntrainedWords(
-		language: string,
-		count: number,
-		userId: number,
-		topics?: number[],
-		catalogs?: number[],
-	) {
-		const candidates = await wordsRepository.findCandidates(
-			language,
-			[],
-			catalogs,
-			topics,
-		);
-		const progress = await progressService.read(userId);
-		const introduced = new Set(progress.map((record) => record.wordId));
-		return candidates
-			.filter((word) => !introduced.has(word.remoteId))
-			.sort((a, b) => a.remoteId - b.remoteId)
-			.slice(0, count);
-	},
 };

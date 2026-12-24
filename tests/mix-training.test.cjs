@@ -49,8 +49,12 @@ function setup({
 	available = true,
 	syncing = false,
 	mode = "mixed",
+	matchGrid = false,
+	topics = [],
+	extraWords = [],
 } = {}) {
 	let context;
+	const routes = [];
 	const user = { userId: 1, language_learn: "nl", language_speak: "en" };
 	const { useSelectionStore: store } = loadSource(
 		"shared/selection/selectionStore.ts",
@@ -63,15 +67,21 @@ function setup({
 	);
 	vocabularyStore.getState().setSyncing(syncing);
 	trainingSelection.getState().setChunkWordIds(wordIds);
-	const words = wordIds.map((id) => ({ remoteId: id, word: `word ${id}` }));
-	const translations = wordIds.map((id) => ({
+	const words = [
+		...wordIds.map((id) => ({ remoteId: id, word: `word ${id}`, topic: 1 })),
+		...extraWords,
+	];
+	const translations = words.map(({ remoteId: id }) => ({
 		remoteId: id,
 		word: id,
 		translation: `translation ${id}`,
 	}));
 	const wordsRepository = {
 		getByRemoteIds: async () => (available ? words : []),
-		findCandidates: async () => (available ? words : []),
+		findCandidates: async (_language, _exclude, _catalogs, filter) =>
+			available
+				? words.filter((word) => !filter || filter.includes(word.topic))
+				: [],
 	};
 	const learningRepository = {
 		getByUser: async () => [...progress],
@@ -152,6 +162,34 @@ function setup({
 			}, [current.loadData]);
 			return React.createElement("Exercise", { id });
 		};
+	const matching = matchGrid
+		? loadSource(
+				"features/training/components/exercises/MatchWordsExercise.tsx",
+				{
+					"@/features/training/components/ExerciseProvider": {
+						ExerciseContext,
+					},
+					"@/features/training/components/MatchWordCard/MatchWordCard": {
+						MatchWordCard: "Tile",
+					},
+					"@/utils": { shuffleArray: (pairs) => [...pairs].reverse() },
+					"react-native": {
+						...native,
+						useWindowDimensions: () => ({ width: 360 }),
+						Animated: {
+							View: "View",
+							Value: class {
+								setValue() {}
+							},
+							timing: () => ({}),
+							parallel: () => ({ start: (done) => done?.() }),
+							stagger: () => ({ start() {} }),
+						},
+						Easing: { in() {}, out() {} },
+					},
+				},
+			).MatchWordsExercise
+		: exercise("match_words");
 	const { TrainingAppWrapper } = loadSource(
 		"features/training/components/TrainingAppWrapper/TrainingAppWrapper.tsx",
 		{
@@ -163,7 +201,9 @@ function setup({
 				}),
 			},
 			"@/features/training/components/ExerciseProvider": { ExerciseContext },
-			"@/db/repositories/topics.repository": { topicsRepository: {} },
+			"@/db/repositories/topics.repository": {
+				topicsRepository: { getByLanguage: async () => topics },
+			},
 			"@/general.styles": { styles: { page: {} } },
 			"@/shared/audio/useAudioReadiness": {
 				useAudioReadiness: () => ({
@@ -171,16 +211,18 @@ function setup({
 					isAudioReadinessLoading: false,
 				}),
 			},
-			"@/utils/topicProgress": { buildTopicProgressStats() {} },
 			"@/utils": { shuffleArray: (items) => [...items] },
 			"@expo/vector-icons/AntDesign": "Icon",
-			"expo-router": { Link: "Link", router: { back() {} } },
+			"expo-router": {
+				Link: "Link",
+				router: { back() {}, replace: (target) => routes.push(target) },
+			},
 			"react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
 			"@/features/training/components/exercises": {
 				CardsExercise: exercise("cards"),
 				ChooseTranslationExercise: exercise("choose_translation"),
 				ListeningPracticeExercise: exercise("listening_practice"),
-				MatchWordsExercise: exercise("match_words"),
+				MatchWordsExercise: matching,
 				TrueOrFalseExercise: exercise("true_or_false"),
 				TypeWordExercise: exercise("type_word"),
 			},
@@ -198,7 +240,7 @@ function setup({
 		context = React.useContext(ExerciseContext);
 		return null;
 	}
-	function App({ fixedExercise, visible = true }) {
+	function App({ fixedExercise, visible = true, mixSource }) {
 		return React.createElement(
 			ExerciseProvider,
 			{ mode },
@@ -207,12 +249,14 @@ function setup({
 				React.createElement(TrainingAppWrapper, {
 					excludedExercises: excluded,
 					exercise: fixedExercise,
+					mixSource,
 				}),
 		);
 	}
 	return {
 		App,
 		store,
+		routes,
 		trainingSelection,
 		progress,
 		vocabularyStore,
@@ -505,4 +549,234 @@ test("displayed task identity and answer handlers change only after the next tas
 	await act(async () => app.context.onSuccess(1, 0.2, false));
 	assert.equal(writes, 2);
 	await act(async () => tree.unmount());
+});
+
+const { TRAINING_IDS } = loadSource("shared/progress/exercises.ts");
+function learnedWord(wordId, missing) {
+	return TRAINING_IDS.filter((training) => training !== missing).map(
+		(training) => ({
+			wordId,
+			training,
+			score: 0.1,
+			lastReview: new Date().toISOString(),
+		}),
+	);
+}
+
+for (const mode of ["single", "mixed"]) {
+	test(`${mode} matching waits for all four pairs and the last write, then offers only the next unfinished topic`, async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const last = deferred();
+		const writes = [];
+		const app = setup({
+			mode,
+			matchGrid: true,
+			wordIds: [1, 2, 3, 4],
+			trainings: [...TRAINING_IDS],
+			topics: ["Animals", "Body", "Clothes", "Drinks"]
+				.map((title, i) => ({ title, remoteId: i + 1 }))
+				.reverse(),
+			extraWords: [
+				{ remoteId: 5, topic: 2 },
+				{ remoteId: 6, topic: 3 },
+				{ remoteId: 7, topic: 4 },
+			],
+			progress: [
+				...learnedWord(1, "match_words"),
+				...[2, 3, 4, 5, 6].flatMap((id) => learnedWord(id)),
+				...learnedWord(7, "type_word"),
+			],
+			save: async ({ wordId }) => {
+				writes.push(wordId);
+				if (wordId === 4) await last.promise;
+			},
+		});
+		app.store.setState({ currentTopics: [1], currentCatalogs: [10] });
+		const tree = await mount(app.App, {
+			fixedExercise: mode === "single" ? "match_words" : undefined,
+			mixSource: mode === "mixed" ? "topic" : undefined,
+		});
+		const task = app.context.wordsPool.taskKey;
+		const click = async (label) => {
+			const tile = tree.root
+				.findAllByType("Tile")
+				.find((item) => item.props.text === label);
+			assert.ok(tile, label);
+			await act(async () => tile.props.onPress());
+		};
+		const checkUninterrupted = async () => {
+			await act(async () => t.mock.timers.tick(1500));
+			assert.doesNotMatch(
+				JSON.stringify(tree.toJSON()),
+				/topic_mastered_title|training_mastered_title|mix_training_completed/,
+			);
+			assert.equal(app.context.wordsPool.taskKey, task);
+		};
+		for (const id of [1, 2, 3, 4]) {
+			await click(`word ${id}`);
+			await click(`translation ${id}`);
+			assert.equal(app.context.sessionStats.successCount, 4);
+			await checkUninterrupted();
+		}
+		assert.deepEqual(writes, [1, 2, 3, 4]);
+		await act(async () => last.resolve());
+		await act(async () => t.mock.timers.tick(1500));
+		const output = JSON.stringify(tree.toJSON());
+		assert.match(output, /topic_mastered_title/);
+		assert.doesNotMatch(
+			output,
+			/training_mastered_title|mix_training_completed/,
+		);
+		const next = tree.root
+			.findAllByType("Button")
+			.find(
+				(button) =>
+					button.props.children.props.children === "topic_mastered_next",
+			);
+		await act(async () => next.props.onPress());
+		assert.deepEqual(app.store.getState().currentTopics, [4]);
+		assert.doesNotMatch(JSON.stringify(tree.toJSON()), /topic_mastered_title/);
+		if (mode === "single")
+			assert.deepEqual(app.routes, [
+				{ pathname: "/authorized/learning/type_word" },
+			]);
+		await act(async () => tree.unmount());
+	});
+}
+
+test("a completed topic starts one mixed review and finishes without restarting or resetting saved scores", async () => {
+	const progress = learnedWord(1);
+	const before = structuredClone(progress);
+	const app = setup({
+		wordIds: [1],
+		progress,
+		trainings: ["cards", "type_word"],
+	});
+	const tree = await mount(app.App, { mixSource: "topic" });
+	assert.deepEqual(progress, before);
+	for (const id of ["cards", "type_word"]) {
+		assert.equal(currentExercise(tree), id);
+		assert.equal(app.context.sessionStats.successCount, 0);
+		await act(async () => {
+			app.context.onSuccess(1, 0.2, false);
+			app.context.complete();
+		});
+	}
+	assert.match(JSON.stringify(tree.toJSON()), /mix_training_completed/);
+	await act(async () => tree.unmount());
+});
+
+test("next topic wraps once, ignoring empty topics, other levels and completed topics", async () => {
+	const progress = learnedWord(2);
+	const { readNextTopic } = loadSource(
+		"features/training/services/topicCompletion.ts",
+		{
+			"@/db/repositories/words.repository": {
+				wordsRepository: {
+					findCandidates: async (lang, exclude, catalogs) => {
+						assert.equal(lang, "nl");
+						assert.deepEqual(exclude, []);
+						assert.deepEqual(catalogs, [8]);
+						return [
+							{ remoteId: 1, topic: 10 },
+							{ remoteId: 2, topic: 20 },
+						];
+					},
+				},
+			},
+			"@/db/repositories/topics.repository": {
+				topicsRepository: {
+					getByLanguage: async () => [
+						{ title: "C", remoteId: 20 },
+						{ title: "B", remoteId: 10 },
+						{ title: "A", remoteId: 30 },
+					],
+				},
+			},
+			"@/db/repositories/learning.repository": {
+				learningRepository: { getByUser: async () => progress },
+			},
+		},
+	);
+	const read = (id) => readNextTopic(1, "nl", [8], id);
+	assert.equal((await read(20)).id, 10);
+	assert.equal(await read(10), null);
+	assert.equal(await read(30), null);
+	progress.push(...learnedWord(1));
+	assert.equal(await read(20), null);
+});
+
+test("topic practice includes the last unfinished word even if it is outside the first twenty", () => {
+	const { unfinishedWordsFirst } = loadSource("utils/mixTrainingProgress.ts");
+	const ids = Array.from({ length: 25 }, (_, i) => i + 1);
+	const progress = ids.flatMap((id) =>
+		learnedWord(id, id === 25 ? "cards" : undefined),
+	);
+	assert.equal(unfinishedWordsFirst(ids, progress)[0], 25);
+});
+
+test("standalone completion waits for the card to finish and stays on the final task until review", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const app = setup({ mode: "single", wordIds: [1] });
+	const tree = await mount(app.App, { fixedExercise: "cards" });
+	const key = app.context.wordsPool.taskKey;
+	await act(async () => app.context.onSuccess(1, 0.2, false));
+	await act(async () => t.mock.timers.tick(4000));
+	assert.doesNotMatch(JSON.stringify(tree.toJSON()), /training_mastered_title/);
+	await act(async () => app.context.complete());
+	await act(async () => app.context.loadData());
+	assert.equal(app.context.wordsPool.taskKey, key);
+	await act(async () => t.mock.timers.tick(1000));
+	assert.match(JSON.stringify(tree.toJSON()), /training_mastered_title/);
+	const stay = tree.root
+		.findAllByType("Button")
+		.find(
+			(button) =>
+				button.props.children.props.children === "training_mastered_stay",
+		);
+	await act(async () => stay.props.onPress());
+	assert.notEqual(app.context.wordsPool.taskKey, key);
+	assert.doesNotMatch(JSON.stringify(tree.toJSON()), /training_mastered_title/);
+	await act(async () => tree.unmount());
+});
+
+test("learning opens directly on the exercise catalog and old introduction links return there", async () => {
+	const calls = [];
+	const mocks = {
+		"react-native": native,
+		"react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+		"react-i18next": translation,
+		"@/mob-ui": ui,
+		"@/mob-ui/brand/colors": { Colors },
+		"@/features/training/components/LearningCatalog": {
+			LearningCatalog: "Catalog",
+		},
+		"expo-router": {
+			router: { push: (target) => calls.push(target) },
+			Redirect: "Redirect",
+		},
+	};
+	const { default: Learning } = loadSource(
+		"features/training/screens/index.tsx",
+		mocks,
+	);
+	const tree = await mount(Learning);
+	const catalog = tree.root.findByType("Catalog");
+	await act(async () => catalog.props.onTrainingPress("match_words"));
+	await act(async () => tree.root.findByType("Button").props.onPress());
+	assert.deepEqual(calls, [
+		{ pathname: "/authorized/learning/match_words" },
+		"/authorized/learning/mix-training",
+	]);
+	await act(async () => tree.unmount());
+	const { default: Legacy } = loadSource(
+		"app/authorized/learning/word-intro.tsx",
+		mocks,
+	);
+	const legacy = await mount(Legacy);
+	assert.equal(
+		legacy.root.findByType("Redirect").props.href,
+		"/authorized/learning",
+	);
+	await act(async () => legacy.unmount());
 });

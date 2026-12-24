@@ -17,6 +17,7 @@ const {
 function setup({
 	chunk = null,
 	wordIds,
+	source,
 	read = async () => [],
 	hydrated = true,
 } = {}) {
@@ -42,7 +43,7 @@ function setup({
 		"@/shared/vocabulary/vocabularyStore": { useVocabularyStore: vocabulary },
 		"@/shared/session/useSession": { useSessionUser: () => session() },
 		"expo-router": {
-			useLocalSearchParams: () => ({ wordIds }),
+			useLocalSearchParams: () => ({ wordIds, source }),
 			router: { back() {} },
 		},
 		"react-i18next": translation,
@@ -144,18 +145,23 @@ test("a failed dialogue selection shows retry instead of empty/fallback, and ret
 	assert.equal(app.value.error, null);
 	assert.equal(app.value.hasWords, true);
 	assert.deepEqual(app.training.getState().chunkWordIds, [7, 8, 9]);
+	assert.equal(tree.root.findByType("Training").props.mixSource, "dialogue");
 	assert.equal(tree.root.findAllByType("Training").length, 1);
 	await act(async () => tree.unmount());
 });
 
-test("an intro chunk waits for hydration and survives sync, but language and selection changes prepare fresh IDs", async () => {
+test("a new mix waits for hydration, ignores stale IDs and refreshes on language and selection changes", async () => {
 	const language = deferred(),
 		filtered = deferred();
 	let reads = 0;
 	const app = setup({
-		chunk: [4, 5],
+		chunk: [400, 500],
 		hydrated: false,
-		read: async () => (++reads === 1 ? language.promise : filtered.promise),
+		read: async () => {
+			reads++;
+			if (reads === 1) return [4, 5];
+			return reads === 2 ? language.promise : filtered.promise;
+		},
 	});
 	const tree = await mount(app.Screen);
 	assert.equal(app.value.ready, false);
@@ -165,7 +171,7 @@ test("an intro chunk waits for hydration and survives sync, but language and sel
 	assert.deepEqual(app.training.getState().chunkWordIds, [4, 5]);
 	const fixed = app.training.getState().chunkWordIds;
 	await act(async () => app.vocabulary.getState().setLastSyncTime(1));
-	assert.equal(app.calls.length, 0);
+	assert.equal(app.calls.length, 1);
 	assert.equal(app.training.getState().chunkWordIds, fixed);
 	await act(async () =>
 		app.session.setState({
@@ -173,9 +179,9 @@ test("an intro chunk waits for hydration and survives sync, but language and sel
 		}),
 	);
 	assert.equal(app.value.ready, false);
-	assert.equal(app.calls[0].learningLanguage, "de");
+	assert.equal(app.calls[1].learningLanguage, "de");
 	await act(async () => app.selection.getState().setCurrentCatalogs([90]));
-	assert.deepEqual(app.calls[1].selectedCatalogIds, [90]);
+	assert.deepEqual(app.calls[2].selectedCatalogIds, [90]);
 	await act(async () => filtered.resolve([30]));
 	await act(async () => language.resolve([20]));
 	assert.equal(app.value.hasWords, true);
@@ -232,14 +238,15 @@ for (const receivesWords of [true, false]) {
 	});
 }
 
-test("StrictMode effect replay keeps an intro chunk ready without replacing it during sync", async () => {
+test("StrictMode prepares the requested topic instead of reusing dialogue IDs and keeps the pool fixed across sync", async () => {
 	const app = setup({
-		chunk: [61, 62],
-		read: async () => {
-			throw new Error("the fixed chunk must not be reselected");
-		},
+		chunk: [8, 9],
+		wordIds: "8,9",
+		source: "topic",
+		read: async () => [61, 62],
 	});
-	const fixed = app.training.getState().chunkWordIds;
+	app.selection.getState().setCurrentCatalogs([3]);
+	app.selection.getState().setCurrentTopics([17]);
 	const tree = await mount(() =>
 		React.createElement(
 			React.StrictMode,
@@ -250,8 +257,19 @@ test("StrictMode effect replay keeps an intro chunk ready without replacing it d
 	assert.equal(app.value.ready, true);
 	assert.equal(app.value.hasWords, true);
 	assert.equal(tree.root.findAllByType("Training").length, 1);
-	assert.equal(app.training.getState().chunkWordIds, fixed);
-	assert.equal(app.calls.length, 0);
+	const fixed = app.training.getState().chunkWordIds;
+	assert.deepEqual(fixed, [61, 62]);
+	const reads = app.calls.length;
+	assert.ok(reads > 0);
+	for (const request of app.calls) {
+		assert.equal(request.kind, "default");
+		assert.deepEqual(request.selectedTopicIds, [17]);
+		assert.deepEqual(request.selectedCatalogIds, [3]);
+		assert.equal(request.prioritizeUnfinishedFor, 1);
+	}
+	const props = tree.root.findByType("Training").props;
+	assert.equal(props.mixSource, "topic");
+	assert.equal(props.excludedExercises, undefined);
 	await act(async () => app.vocabulary.getState().setSyncing(true));
 	await act(async () => {
 		app.vocabulary.getState().setLastSyncTime(1);
@@ -259,6 +277,6 @@ test("StrictMode effect replay keeps an intro chunk ready without replacing it d
 	});
 	assert.equal(app.value.ready, true);
 	assert.equal(app.training.getState().chunkWordIds, fixed);
-	assert.equal(app.calls.length, 0);
+	assert.equal(app.calls.length, reads);
 	await act(async () => tree.unmount());
 });
